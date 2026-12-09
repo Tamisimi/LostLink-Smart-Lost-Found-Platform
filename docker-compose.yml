@@ -1,0 +1,68 @@
+services:
+  postgres:
+    build:
+      context: ./infrastructure/docker/postgres
+      dockerfile: Dockerfile
+    container_name: lostlink-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-lostlink}
+      POSTGRES_USER: ${POSTGRES_USER:-lostlink}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-lostlink_dev_password}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-lostlink} -d ${POSTGRES_DB:-lostlink}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  ai-service:
+    build:
+      context: ./ai-service
+      dockerfile: Dockerfile
+    container_name: lostlink-ai-service
+    restart: unless-stopped
+    environment:
+      AI_PROVIDER_MODE: ${AI_PROVIDER_MODE:-mock}
+      AI_SERVICE_API_KEY: ${AI_SERVICE_API_KEY:-local-dev-ai-key}
+      HF_API_TOKEN: ${HF_API_TOKEN:-}
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  # Optional: Enable Redis or RabbitMQ locally when needed via profiles
+  redis:
+    image: redis:7-alpine
+    container_name: lostlink-redis
+    profiles: ["cache"]
+    restart: unless-stopped
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    container_name: lostlink-rabbitmq
+    profiles: ["messaging"]
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USERNAME:-guest}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-guest}
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+
+volumes:
+  postgres_data:
+  redis_data:
+  rabbitmq_data:
