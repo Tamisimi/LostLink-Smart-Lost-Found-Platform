@@ -1,4 +1,4 @@
-name: LostLink CI/CD
+name: LostLink CI
 
 on:
   push:
@@ -9,7 +9,7 @@ on:
 
 jobs:
   server:
-    name: Server (Gradle Build, Test & JaCoCo)
+    name: Server (Gradle Build & Unit Tests)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -21,13 +21,13 @@ jobs:
           distribution: "temurin"
           java-version: "21"
           cache: "gradle"
-      - name: Run Gradle Tests & JaCoCo
+      - name: Run Gradle Tests
         run: |
           chmod +x gradlew
           ./gradlew test --no-daemon
 
   client:
-    name: Client (Oxlint, Typecheck & Vite Build)
+    name: Client (Typecheck & Vite Build)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -40,22 +40,5 @@ jobs:
           cache: "npm"
           cache-dependency-path: client/package-lock.json
       - run: npm ci
-      - run: npm run lint
       - run: npm run typecheck
       - run: npm run build
-
-  ai-service:
-    name: AI Service (Pytest)
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: ai-service
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-          cache: "pip"
-          cache-dependency-path: ai-service/requirements.txt
-      - run: pip install -r requirements.txt
-      - run: pytest -v

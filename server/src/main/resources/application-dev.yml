@@ -2,6 +2,13 @@ spring:
   jpa:
     show-sql: true
 
+app:
+  seed:
+    enabled: ${SEED_DEMO_ENABLED:true}
+    admin-email: ${SEED_ADMIN_EMAIL:admin@lostlink.dev}
+    admin-password: ${SEED_ADMIN_PASSWORD:Admin@123456}
+    demo-user-password: ${SEED_USER_PASSWORD:User@123456}
+
 logging:
   level:
     com.lostlink: DEBUG

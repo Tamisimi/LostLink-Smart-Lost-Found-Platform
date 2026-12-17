@@ -1,27 +1,23 @@
--- LostLink Initial Database Schema (PostgreSQL + PostGIS + pgvector)
-
-CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
-CREATE EXTENSION IF NOT EXISTS "postgis";
-CREATE EXTENSION IF NOT EXISTS "vector";
+-- LostLink Initial Database Schema (Standard PostgreSQL - Supabase Ready)
 
 -- 1. Users & Auth
 CREATE TABLE users (
-    id              UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     email           VARCHAR(255) NOT NULL UNIQUE,
     password_hash   VARCHAR(255) NOT NULL,
     full_name       VARCHAR(150) NOT NULL,
     avatar_url      VARCHAR(500),
     phone           VARCHAR(30),
     role            VARCHAR(30) NOT NULL DEFAULT 'USER',
-    status          VARCHAR(30) NOT NULL DEFAULT 'PENDING_VERIFICATION',
+    status          VARCHAR(30) NOT NULL DEFAULT 'ACTIVE',
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CONSTRAINT chk_users_role CHECK (role IN ('USER', 'ADMIN')),
-    CONSTRAINT chk_users_status CHECK (status IN ('PENDING_VERIFICATION', 'ACTIVE', 'SUSPENDED', 'DELETED'))
+    CONSTRAINT chk_users_status CHECK (status IN ('ACTIVE', 'SUSPENDED', 'DELETED'))
 );
 
 CREATE TABLE refresh_tokens (
-    id              UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id         UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     token_hash      VARCHAR(255) NOT NULL UNIQUE,
     expires_at      TIMESTAMPTZ NOT NULL,
@@ -31,9 +27,9 @@ CREATE TABLE refresh_tokens (
 
 CREATE INDEX idx_refresh_tokens_user ON refresh_tokens(user_id);
 
--- 2. Categories & Locations
+-- 2. Categories & Locations (plain latitude/longitude for Haversine in Java)
 CREATE TABLE categories (
-    id              UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     name            VARCHAR(100) NOT NULL UNIQUE,
     slug            VARCHAR(100) NOT NULL UNIQUE,
     description     VARCHAR(255),
@@ -42,21 +38,21 @@ CREATE TABLE categories (
 );
 
 CREATE TABLE locations (
-    id              UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     country_code    VARCHAR(10) NOT NULL DEFAULT 'VN',
     province        VARCHAR(100) NOT NULL,
     district        VARCHAR(100),
     address_label   VARCHAR(255),
-    coordinates     GEOGRAPHY(Point, 4326),
+    latitude        DOUBLE PRECISION,
+    longitude       DOUBLE PRECISION,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE INDEX idx_locations_province_district ON locations(province, district);
-CREATE INDEX idx_locations_coordinates ON locations USING GIST(coordinates);
 
--- 3. Reports & Images (includes text_embedding 384d for multilingual-e5-small)
+-- 3. Reports & Images
 CREATE TABLE reports (
-    id              UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id         UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     category_id     UUID NOT NULL REFERENCES categories(id),
     location_id     UUID REFERENCES locations(id),
@@ -66,7 +62,6 @@ CREATE TABLE reports (
     color           VARCHAR(50),
     event_time      TIMESTAMPTZ NOT NULL,
     status          VARCHAR(20) NOT NULL DEFAULT 'DRAFT',
-    text_embedding  VECTOR(384),
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     published_at    TIMESTAMPTZ,
@@ -81,30 +76,26 @@ CREATE INDEX idx_reports_type_status ON reports(report_type, status) WHERE delet
 CREATE INDEX idx_reports_category ON reports(category_id);
 CREATE INDEX idx_reports_user ON reports(user_id);
 CREATE INDEX idx_reports_created ON reports(created_at DESC);
-CREATE INDEX idx_reports_text_embedding ON reports USING hnsw (text_embedding vector_cosine_ops);
 
 CREATE TABLE report_images (
-    id              UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     report_id       UUID NOT NULL REFERENCES reports(id) ON DELETE CASCADE,
     image_url       VARCHAR(500) NOT NULL,
     public_id       VARCHAR(255),
-    embedding       VECTOR(512),
     display_order   INT NOT NULL DEFAULT 0,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE INDEX idx_report_images_report ON report_images(report_id);
-CREATE INDEX idx_report_images_embedding ON report_images USING hnsw (embedding vector_cosine_ops);
 
--- 4. Hybrid Matching
+-- 4. Rule-Based Matching (AI embeddings can be added later)
 CREATE TABLE matches (
-    id                  UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     lost_report_id      UUID NOT NULL REFERENCES reports(id) ON DELETE CASCADE,
     found_report_id     UUID NOT NULL REFERENCES reports(id) ON DELETE CASCADE,
     score               DECIMAL(5, 2) NOT NULL,
     score_details       JSONB NOT NULL DEFAULT '{}'::jsonb,
     status              VARCHAR(30) NOT NULL DEFAULT 'SUGGESTED',
-    algorithm_version   VARCHAR(30) NOT NULL DEFAULT 'v1.0',
     created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CONSTRAINT uq_matches_pair UNIQUE (lost_report_id, found_report_id),
@@ -114,19 +105,9 @@ CREATE TABLE matches (
 CREATE INDEX idx_matches_lost ON matches(lost_report_id, score DESC);
 CREATE INDEX idx_matches_found ON matches(found_report_id, score DESC);
 
-CREATE TABLE match_feedback (
-    id              UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    match_id        UUID NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
-    user_id         UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    feedback        VARCHAR(20) NOT NULL,
-    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    CONSTRAINT uq_match_feedback_user UNIQUE (match_id, user_id),
-    CONSTRAINT chk_match_feedback CHECK (feedback IN ('HELPFUL', 'NOT_RELEVANT'))
-);
-
--- 5. Claims & Conversations
+-- 5. Claims & REST Chat
 CREATE TABLE claims (
-    id                  UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     report_id           UUID NOT NULL REFERENCES reports(id) ON DELETE CASCADE,
     claimant_id         UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     status              VARCHAR(30) NOT NULL DEFAULT 'PENDING',
@@ -136,7 +117,6 @@ CREATE TABLE claims (
     CONSTRAINT chk_claims_status CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED', 'CANCELLED', 'COMPLETED'))
 );
 
--- Prevent duplicate active claims from the same user on the same report
 CREATE UNIQUE INDEX uq_active_claim_per_user_report
     ON claims(report_id, claimant_id)
     WHERE status IN ('PENDING', 'APPROVED');
@@ -145,7 +125,7 @@ CREATE INDEX idx_claims_report ON claims(report_id);
 CREATE INDEX idx_claims_claimant ON claims(claimant_id);
 
 CREATE TABLE conversations (
-    id              UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     claim_id        UUID NOT NULL UNIQUE REFERENCES claims(id) ON DELETE CASCADE,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -158,7 +138,7 @@ CREATE TABLE conversation_members (
 );
 
 CREATE TABLE messages (
-    id              UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     conversation_id UUID NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
     sender_id       UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     content         TEXT NOT NULL,
@@ -167,9 +147,9 @@ CREATE TABLE messages (
 
 CREATE INDEX idx_messages_conversation ON messages(conversation_id, created_at DESC);
 
--- 6. Notifications, Moderation, Audit & Transactional Outbox
+-- 6. Notifications, Moderation & Audit
 CREATE TABLE notifications (
-    id              UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id         UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     type            VARCHAR(50) NOT NULL,
     data            JSONB NOT NULL DEFAULT '{}'::jsonb,
@@ -180,7 +160,7 @@ CREATE TABLE notifications (
 CREATE INDEX idx_notifications_user_unread ON notifications(user_id, created_at DESC) WHERE read_at IS NULL;
 
 CREATE TABLE moderation_reports (
-    id                  UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     reporter_id         UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     target_report_id    UUID NOT NULL REFERENCES reports(id) ON DELETE CASCADE,
     reason              VARCHAR(255) NOT NULL,
@@ -192,7 +172,7 @@ CREATE TABLE moderation_reports (
 );
 
 CREATE TABLE audit_logs (
-    id              UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id         UUID REFERENCES users(id) ON DELETE SET NULL,
     action          VARCHAR(100) NOT NULL,
     target_type     VARCHAR(50) NOT NULL,
@@ -203,22 +183,7 @@ CREATE TABLE audit_logs (
 
 CREATE INDEX idx_audit_logs_created ON audit_logs(created_at DESC);
 
-CREATE TABLE outbox_events (
-    id              UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    aggregate_type  VARCHAR(50) NOT NULL,
-    aggregate_id    UUID NOT NULL,
-    event_type      VARCHAR(50) NOT NULL,
-    payload         JSONB NOT NULL,
-    status          VARCHAR(20) NOT NULL DEFAULT 'PENDING',
-    retry_count     INT NOT NULL DEFAULT 0,
-    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    published_at    TIMESTAMPTZ,
-    CONSTRAINT chk_outbox_status CHECK (status IN ('PENDING', 'PROCESSED', 'FAILED'))
-);
-
-CREATE INDEX idx_outbox_pending ON outbox_events(status, created_at) WHERE status = 'PENDING';
-
--- Seed default categories (TDD Section 8.3)
+-- Seed default categories
 INSERT INTO categories (name, slug, description) VALUES
     ('Electronics', 'electronics', 'Phones, laptops, earbuds, cameras, chargers'),
     ('Documents', 'documents', 'ID cards, passports, driver licenses, certificates'),

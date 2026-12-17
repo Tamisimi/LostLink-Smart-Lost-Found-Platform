@@ -2,6 +2,11 @@ spring:
   jpa:
     show-sql: false
 
+app:
+  jwt:
+    # Mandatory in production; no insecure default fallback
+    secret: ${JWT_SECRET}
+
 logging:
   level:
     com.lostlink: INFO

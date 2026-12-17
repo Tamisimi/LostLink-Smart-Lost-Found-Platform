@@ -28,18 +28,3 @@ client/dist/
 client/dist-ssr/
 client/.vite/
 coverage/
-
-# Python / AI Service
-ai-service/__pycache__/
-ai-service/**/__pycache__/
-ai-service/.venv/
-ai-service/venv/
-ai-service/.pytest_cache/
-ai-service/models_cache/
-*.pyc
-*.pyo
-
-# Docker volumes
-postgres_data/
-redis_data/
-rabbitmq_data/
